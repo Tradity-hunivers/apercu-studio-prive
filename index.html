@@ -1,0 +1,71 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f6f1e8"><title>Accès à la maquette</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;background:#f6f1e8;color:#26372c;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;padding:24px}main{max-width:28rem;width:100%}h1{font:400 clamp(38px,9vw,54px)/1.08 Georgia,serif;letter-spacing:-.05em;margin:0 0 12px}p{color:#59645b}form{margin-top:24px}label{display:block;font-size:14px}input,button{padding:11px 14px;border:1px solid #bec3b7;border-radius:4px;font:inherit;width:100%;margin-top:6px}button{background:#26372c;color:white;border:0;cursor:pointer;margin-top:12px}button:disabled{opacity:.55}input:focus-visible,button:focus-visible{outline:2px solid #ac5b38;outline-offset:3px}</style></head><body><main><h1>Présentation privée</h1><p role="status">Ouverture de la maquette…</p><form id="access" hidden><label for="code">Lien privé ou clé d’accès</label><input id="code" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false"><button>Ouvrir la maquette</button></form><noscript>Activez JavaScript dans votre navigateur pour ouvrir la présentation.</noscript></main><script>(function gate() {
+  'use strict';
+  const notice = document.querySelector('[role="status"]');
+  const prompt = document.getElementById('access');
+  const codeField = document.getElementById('code');
+  const submit = prompt.querySelector('button');
+  const keyName = 'amb-prototype:opening:' + new URL('.', location.href).pathname;
+  const fragment = location.hash.slice(1);
+  const fields = new URLSearchParams(fragment);
+  const initialKey = fields.get('k');
+  const defaultRoute = /pilotage\.html$/.test(location.pathname) ? '/pilotage' : '/';
+  function allowedRoute(value) {
+    return ['/','restaurant','bar','evenements','/pilotage','/pilotage/campagnes','/pilotage/google','/pilotage/evenements','/pilotage/fidelite'].includes(value) ? value : defaultRoute;
+  }
+  let route = initialKey ? allowedRoute(fields.get('vue') === 'pilotage' ? '/pilotage' : fields.get('vue')) : allowedRoute(fragment || defaultRoute);
+
+  function readSession() {
+    try { return sessionStorage.getItem(keyName); } catch { return ''; }
+  }
+  function cacheKey(value) {
+    try { sessionStorage.setItem(keyName,value); } catch { /* Ouverture possible sans mémoriser. */ }
+  }
+  function ask(message) {
+    notice.textContent = message;
+    prompt.hidden = false;
+    submit.disabled = false;
+  }
+  function decodeKey(value) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error('Clé non valide.');
+    return Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/')+'='), c => c.charCodeAt(0));
+  }
+  async function enter(value) {
+    if (!window.isSecureContext || !crypto.subtle) {
+      ask('Ouvrez le lien HTTPS dans Safari, Chrome ou Firefox pour consulter la maquette.');
+      return;
+    }
+    let bytes;
+    try{bytes = decodeKey(value);}catch{ask('Collez le lien privé complet ou sa clé d’accès.');return;}
+    notice.textContent = 'Ouverture de la maquette…';
+    submit.disabled = true;
+    let payload;
+    try {
+      const response = await fetch(new URL('./apercu.bin?v=0ff1a5f519e4c911',location.href), {credentials:'omit',referrerPolicy:'no-referrer'});
+      if (!response.ok) throw new Error('unavailable');
+      payload = new Uint8Array(await response.arrayBuffer());
+    } catch {ask('La maquette n’a pas pu être téléchargée. Vérifiez la connexion puis réessayez.');return;}
+    try {
+      const cryptoKey = await crypto.subtle.importKey('raw',bytes,{name:'AES-GCM'},false,['decrypt']);
+      const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12),tagLength:128},cryptoKey,payload.slice(12));
+      const html = new TextDecoder('utf-8',{fatal:true}).decode(plain);
+      cacheKey(value);
+      history.replaceState(null,'',location.pathname + location.search + '#' + route);
+      document.open();
+      document.write(html);
+      document.close();
+    } catch {ask('La clé ne correspond pas à cette maquette. Collez le lien privé reçu.');}
+    finally {bytes.fill(0);}
+  }
+  prompt.addEventListener('submit',e=>{
+    e.preventDefault();
+    let value = codeField.value.trim();
+    if(value.includes('#')){
+      const supplied = new URLSearchParams(value.slice(value.indexOf('#')+1));
+      if(supplied.get('vue') === 'pilotage')route='/pilotage';
+      value=supplied.get('k')||'';
+    }
+    enter(value);
+  });
+  const value = initialKey || readSession();
+  if(value) enter(value); else ask('Ouvrez le lien privé reçu ou collez-le ci-dessous.');
+})();</script></body></html>
